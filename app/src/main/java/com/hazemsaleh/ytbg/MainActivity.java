@@ -97,19 +97,32 @@ public class MainActivity extends Activity {
       + "if(window.__bgWant&&v.paused){try{v.play()}catch(e){}}"
       + "},1200);"
       + "var ADCSS='#player-ads,#masthead-ad,ytd-promoted-sparkles-web-renderer,ytd-ad-slot-renderer,"
-      + "ytd-in-feed-ad-layout-renderer,.ytp-ad-overlay-container,.ytp-ad-progress-list,.ytp-ad-module,"
+      + "ytd-in-feed-ad-layout-renderer,.ytp-ad-overlay-container,.ytp-ad-progress-list,"
       + "ytd-companion-slot-renderer,#related ytd-compact-promoted-video-renderer{display:none !important}';"
       + "var st=document.createElement('style');st.textContent=ADCSS;(document.head||document.documentElement).appendChild(st);"
-      + "setInterval(function(){"
-      + "var pl=document.getElementById('movie_player');if(!pl)return;"
-      + "try{if(pl.classList&&pl.classList.contains('ad-showing')){"
-      + "var v=document.querySelector('video');"
-      + "if(v){v.currentTime=Math.max(v.currentTime,v.duration||0);v.playbackRate=16;}"
-      + "var sk=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');"
-      + "if(sk)sk.click();"
-      + "var ov=document.querySelector('.ytp-ad-overlay-close-button');if(ov)ov.click();"
-      + "}}catch(e){}"
-      + "},700);"
+      // A pre-roll cannot be refused at the network layer without stalling the player, so it is
+      // neutralised in the page: silence it, run it at 16x, click skip when it exists, then put the
+      // volume and speed back exactly as they were. Never calls play()/pause(), so it cannot fight
+      // the player or leave a black screen.
+      + "window.__adOn=false;window.__adMuted=null;"
+      + "setInterval(function(){try{"
+      + "var pl=document.getElementById('movie_player');var v=document.querySelector('video');"
+      + "if(!pl||!v)return;"
+      + "var ad=(pl.classList&&pl.classList.contains('ad-showing'))||!!document.querySelector('.ytp-ad-player-overlay,.ytp-ad-player-overlay-layout');"
+      + "if(ad){"
+      + "if(!window.__adOn){window.__adOn=true;window.__adMuted=!!v.muted;}"
+      + "try{if(!v.muted)v.muted=true}catch(e){}"
+      + "try{if(v.playbackRate<8)v.playbackRate=16}catch(e){}"
+      + "var sk=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button');"
+      + "if(sk){try{sk.click()}catch(e){}}"
+      + "var ov=document.querySelector('.ytp-ad-overlay-close-button');if(ov){try{ov.click()}catch(e){}}"
+      + "}else if(window.__adOn){"
+      + "window.__adOn=false;"
+      + "try{v.playbackRate=1}catch(e){}"
+      + "try{v.muted=!!window.__adMuted}catch(e){}"
+      + "window.__adMuted=null;"
+      + "}"
+      + "}catch(e){}},400);"
       + "})();";
 
     @Override
@@ -391,7 +404,7 @@ public class MainActivity extends Activity {
 
     private void buildSettings() {
         homeContent.addView(tv("Settings", 26, 0xfff2efea, true));
-        homeContent.addView(row("Version", "1.3"));
+        homeContent.addView(row("Version", "1.4"));
         homeContent.addView(row("Ad blocking", "On · " + blocked + " blocked this session"));
         homeContent.addView(row("Screen-off audio", "On"));
         TextView clear = tv("Clear history", 14, 0xffe4b463, true);
