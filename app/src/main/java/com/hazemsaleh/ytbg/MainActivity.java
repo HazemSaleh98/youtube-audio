@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7);
         }
+        Crash.install(getApplicationContext());
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         LinearLayout col = new LinearLayout(this);
@@ -81,6 +82,25 @@ public class MainActivity extends Activity {
         buildMini();
         show(tab);
         ui.postDelayed(tick, 500);
+        ui.postDelayed(this::showLastCrash, 900);
+    }
+
+    private void showLastCrash() {
+        try {
+            String trace = Crash.read(this);
+            if (trace == null) return;
+            android.widget.ScrollView sc = new android.widget.ScrollView(this);
+            TextView tvv = tv(trace, 10.5f, TXT, false);
+            tvv.setTextIsSelectable(true);
+            tvv.setPadding(dp(14), dp(14), dp(14), dp(14));
+            sc.addView(tvv);
+            new AlertDialog.Builder(this)
+                    .setTitle("Last crash (send this)")
+                    .setView(sc)
+                    .setPositiveButton("Close", (d, w) -> Crash.clear(this))
+                    .setNegativeButton("Keep", null)
+                    .show();
+        } catch (Throwable ignored) {}
     }
 
     // ---------- helpers ----------
@@ -357,81 +377,137 @@ public class MainActivity extends Activity {
     }
 
     // ---------- search ----------
+    private EditText searchField;
+    private LinearLayout resultsBox;
+    private String lastSearchError = "";
+    private final Runnable debounce = new Runnable() {
+        @Override public void run() { submitSearch(); }
+    };
+
     private LinearLayout searchPage() {
         LinearLayout p = page();
-        EditText e = new EditText(this);
-        e.setHint("Search songs, videos, channels");
-        e.setText(searchQuery);
-        e.setTextColor(TXT);
-        e.setHintTextColor(0xFF77726A);
-        e.setTextSize(14);
-        e.setSingleLine(true);
-        e.setInputType(InputType.TYPE_CLASS_TEXT);
-        e.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        e.setBackground(card(14));
-        e.setPadding(dp(15), dp(12), dp(15), dp(12));
-        p.addView(e);
-        e.setOnEditorActionListener((v, actionId, ev) -> {
-            runSearch(e.getText().toString().trim());
-            return true;
-        });
-        LinearLayout results = new LinearLayout(this);
-        results.setOrientation(LinearLayout.VERTICAL);
-        results.setTag("results");
-        p.addView(results);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        searchField = new EditText(this);
+        searchField.setHint("Search songs, videos, channels");
+        searchField.setText(searchQuery);
+        searchField.setTextColor(TXT);
+        searchField.setHintTextColor(0xFF77726A);
+        searchField.setTextSize(14);
+        searchField.setSingleLine(true);
+        searchField.setInputType(InputType.TYPE_CLASS_TEXT);
+        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchField.setBackground(card(14));
+        searchField.setPadding(dp(15), dp(12), dp(15), dp(12));
+        row.addView(searchField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView go = tv("Search", 13, 0xFF0B0B0D, true);
+        GradientDrawable gg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFFF3D6A4, 0xFFDFA94F});
+        gg.setCornerRadius(dp(13));
+        go.setBackground(gg);
+        go.setPadding(dp(15), dp(12), dp(15), dp(12));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.leftMargin = dp(9);
+        go.setOnClickListener(v -> submitSearch());
+        row.addView(go, gp);
+        p.addView(row);
+
+        resultsBox = new LinearLayout(this);
+        resultsBox.setOrientation(LinearLayout.VERTICAL);
+        p.addView(resultsBox);
+
+        try {
+            searchField.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                public void afterTextChanged(android.text.Editable e) {
+                    try {
+                        ui.removeCallbacks(debounce);
+                        String q = e == null ? "" : e.toString().trim();
+                        if (q.length() >= 2) ui.postDelayed(debounce, 700);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            searchField.setOnEditorActionListener((v, actionId, ev) -> { submitSearch(); return true; });
+        } catch (Throwable t) {
+            lastSearchError = "input setup: " + t;
+        }
+
         if (!searchQuery.isEmpty()) runSearch(searchQuery);
         return p;
     }
 
+    private void submitSearch() {
+        try {
+            String q = searchField == null ? searchQuery : String.valueOf(searchField.getText()).trim();
+            if (q.isEmpty()) return;
+            searchQuery = q;
+            runSearch(q);
+        } catch (Throwable t) {
+            lastSearchError = "input: " + t;
+        }
+    }
+
     private void runSearch(String q) {
-        if (q == null || q.trim().isEmpty()) return;
-        searchQuery = q.trim();
-        View rootView = content.getChildAt(0);
-        LinearLayout holder = null;
-        if (rootView instanceof ScrollView) holder = findTag((ViewGroup) rootView, "results");
-        if (holder == null) return;
-        final LinearLayout out = holder;
+        final LinearLayout out = resultsBox;
+        if (out == null) return;
         out.removeAllViews();
-        TextView loadingTv = tv("Searching…", 13, MUT, false);
-        loadingTv.setPadding(0, dp(16), 0, 0);
-        out.addView(loadingTv);
+        out.addView(stateLine("Searching…", MUT, false));
+        final String query = q;
         io.execute(() -> {
+            Yt.Result r;
             try {
-                List<Track> list = Yt.search(q);
-                ui.post(() -> {
-                    out.removeAllViews();
-                    if (list.isEmpty()) {
-                        TextView none = tv("Nothing found for “" + q + "”", 13, MUT, false);
-                        none.setPadding(0, dp(16), 0, 0);
-                        out.addView(none);
-                        return;
-                    }
-                    TextView head = tv("Audio only · no video, no ads", 11.5f, MUT, false);
-                    head.setPadding(0, dp(14), 0, dp(6));
-                    out.addView(head);
-                    for (Track t : list) out.addView(trackRow(t, false));
-                });
-            } catch (Exception ex) {
-                ui.post(() -> {
-                    out.removeAllViews();
-                    TextView err = tv("Search failed: " + shortMsg(ex), 12.5f, 0xFFD08A6A, false);
-                    err.setPadding(0, dp(16), 0, 0);
-                    out.addView(err);
-                });
+                r = Yt.search(query);
+            } catch (Throwable t) {
+                r = new Yt.Result();
+                r.error = String.valueOf(t);
             }
+            final Yt.Result res = r;
+            ui.post(() -> {
+                try {
+                    renderSearch(query, res);
+                } catch (Throwable t) {
+                    lastSearchError = "render: " + t;
+                    if (resultsBox != null) {
+                        resultsBox.removeAllViews();
+                        resultsBox.addView(stateLine("Search failed: " + t, 0xFFD08A6A, true));
+                    }
+                }
+            });
         });
     }
 
-    private LinearLayout findTag(ViewGroup g, String tag) {
-        for (int i = 0; i < g.getChildCount(); i++) {
-            View c = g.getChildAt(i);
-            if (tag.equals(c.getTag()) && c instanceof LinearLayout) return (LinearLayout) c;
-            if (c instanceof ViewGroup) {
-                LinearLayout r = findTag((ViewGroup) c, tag);
-                if (r != null) return r;
-            }
+    private TextView stateLine(String text, int color, boolean retry) {
+        TextView t = tv(text, 12.5f, color, false);
+        t.setPadding(0, dp(16), 0, 0);
+        return t;
+    }
+
+    private void renderSearch(String q, Yt.Result r) {
+        if (resultsBox == null) return;
+        resultsBox.removeAllViews();
+        if (r == null) { resultsBox.addView(stateLine("Search failed", 0xFFD08A6A, true)); return; }
+        if (r.items != null && !r.items.isEmpty()) {
+            TextView head = stateLine(r.fallback ? "Audio only · backup source" : "Audio only · no video, no ads", MUT, false);
+            head.setPadding(0, dp(14), 0, dp(6));
+            resultsBox.addView(head);
+            for (Track t : r.items) resultsBox.addView(trackRow(t, false));
+            return;
         }
-        return null;
+        lastSearchError = r.error == null ? "no results" : r.error;
+        TextView err = stateLine(r.error == null
+                ? "No results for \u201c" + q + "\u201d"
+                : "Search failed" + (r.http > 0 ? " (HTTP " + r.http + ")" : "") + ": " + r.error, 0xFFD08A6A, true);
+        resultsBox.addView(err);
+        TextView retry = tv("Try again", 12.5f, GOLD, true);
+        retry.setPadding(0, dp(12), 0, 0);
+        retry.setOnClickListener(v -> runSearch(q));
+        resultsBox.addView(retry);
+        TextView diag = tv("diagnostics: " + lastSearchError, 10.5f, 0xFF5F5B55, false);
+        diag.setPadding(0, dp(10), 0, 0);
+        resultsBox.addView(diag);
     }
 
     // ---------- library ----------
@@ -474,7 +550,12 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show();
         }));
         p.addView(sectionTitle("About", null));
-        p.addView(settingRow("Version", "2.1", null));
+        p.addView(settingRow("Version", "2.2", null));
+        if (!lastSearchError.isEmpty()) {
+            TextView d = tv("Last search problem: " + lastSearchError, 10.5f, 0xFF6E6A63, false);
+            d.setPadding(0, dp(12), 0, 0);
+            p.addView(d);
+        }
         TextView copy = tv("© Hazem Saleh", 11.5f, 0xFF6E6A63, false);
         copy.setGravity(Gravity.CENTER);
         copy.setPadding(0, dp(26), 0, dp(4));

@@ -11,8 +11,13 @@ import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamExtractor;
 import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class Yt {
 
@@ -27,7 +32,15 @@ public class Yt {
         public long duration = 0;
     }
 
+    public static class Result {
+        public List<Track> items = new ArrayList<>();
+        public String error = null;     // null when the request itself succeeded
+        public int http = 0;            // last HTTP status we saw, 0 if unknown
+        public boolean fallback = false;
+    }
+
     private static boolean inited = false;
+    public static String lastError = "";
 
     public static synchronized void init() {
         if (inited) return;
@@ -35,7 +48,47 @@ public class Yt {
         inited = true;
     }
 
-    public static List<Track> search(String q) throws Exception {
+    public static Result search(String q) {
+        Result r = new Result();
+        try {
+            r.items = searchExtractor(q);
+            if (!r.items.isEmpty()) return r;
+            r.error = "no results from the search service";
+        } catch (Throwable t) {
+            r.error = describe(t);
+            r.http = httpOf(t);
+        }
+        // second path: plain results page, parsed here
+        try {
+            List<Track> alt = searchHtml(q);
+            if (!alt.isEmpty()) {
+                r.items = alt;
+                r.error = null;
+                r.fallback = true;
+                return r;
+            }
+            if (r.error == null) r.error = "no results";
+        } catch (Throwable t2) {
+            if (r.error == null) r.error = describe(t2);
+        }
+        lastError = r.error == null ? "" : r.error;
+        return r;
+    }
+
+    private static String describe(Throwable t) {
+        String m = t.getMessage();
+        String n = t.getClass().getSimpleName();
+        if (t instanceof NoClassDefFoundError) return "missing class " + m;
+        return n + (m == null ? "" : ": " + m);
+    }
+
+    private static int httpOf(Throwable t) {
+        String m = String.valueOf(t.getMessage());
+        java.util.regex.Matcher mm = java.util.regex.Pattern.compile("\\b(4\\d\\d|5\\d\\d)\\b").matcher(m);
+        return mm.find() ? Integer.parseInt(mm.group(1)) : 0;
+    }
+
+    private static List<Track> searchExtractor(String q) throws Exception {
         init();
         List<Track> out = new ArrayList<>();
         SearchExtractor se = ServiceList.YouTube.getSearchExtractor(q);
@@ -54,6 +107,38 @@ public class Yt {
             if (out.size() >= 25) break;
         }
         return out;
+    }
+
+    private static final Pattern VID = Pattern.compile("\"videoId\":\"([A-Za-z0-9_-]{11})\"");
+    private static final Pattern TITLE = Pattern.compile("\"text\":\"((?:[^\"\\\\]|\\\\.){1,120})\"");
+
+    /** Fallback: the public results page, read with the same UA the player uses. */
+    private static List<Track> searchHtml(String q) throws Exception {
+        String url = "https://m.youtube.com/results?search_query=" + java.net.URLEncoder.encode(q, "UTF-8") + "&hl=en";
+        org.jsoup.nodes.Document doc = Jsoup.connect(url)
+                .userAgent(PlayerService.UA)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .timeout(20000)
+                .get();
+        String html = doc.html();
+        List<Track> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        Matcher v = VID.matcher(html);
+        while (v.find() && out.size() < 25) {
+            String id = v.group(1);
+            if (!seen.add(id)) continue;
+            Track t = new Track();
+            t.url = "https://www.youtube.com/watch?v=" + id;
+            int from = Math.max(0, v.start() - 400);
+            Matcher tm = TITLE.matcher(html.substring(from, Math.min(html.length(), v.start() + 400)));
+            t.title = tm.find() ? unescape(tm.group(1)) : "(video " + id + ")";
+            out.add(t);
+        }
+        return out;
+    }
+
+    private static String unescape(String s) {
+        return s.replace("\\u0026", "&").replace("\\\"", "\"").replace("\\\\", "\\");
     }
 
     public static Audio resolve(String url, int targetKbps) throws Exception {
