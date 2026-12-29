@@ -7,34 +7,16 @@ android {
     defaultConfig {
         applicationId "com.hazemsaleh.ytbg"
         minSdk 24
-        targetSdk 35
-        versionCode 4
-        versionName "2.2"
+        targetSdk 36
+        versionCode 7
+        versionName "1.2"
     }
     buildTypes {
-        release {
-            minifyEnabled false
-        }
+        release { minifyEnabled false }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
-        coreLibraryDesugaringEnabled true
     }
     lint { abortOnError false }
-    testOptions { unitTests { includeAndroidResources = true } }
-    packaging {
-        resources { excludes += ['META-INF/*.kotlin_module', 'META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*'] }
-    }
-}
-
-dependencies {
-    implementation 'androidx.media3:media3-exoplayer:1.4.1'
-    implementation 'androidx.media3:media3-session:1.4.1'
-    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.2'
-    implementation 'de.sciss:jump3r:1.0.5'
-    implementation 'org.jsoup:jsoup:1.18.1'
-    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.2'
-    testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.robolectric:robolectric:4.14.1'
 }
