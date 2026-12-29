@@ -474,7 +474,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show();
         }));
         p.addView(sectionTitle("About", null));
-        p.addView(settingRow("Version", "2.0", null));
+        p.addView(settingRow("Version", "2.1", null));
         TextView copy = tv("© Hazem Saleh", 11.5f, 0xFF6E6A63, false);
         copy.setGravity(Gravity.CENTER);
         copy.setPadding(0, dp(26), 0, dp(4));
@@ -764,7 +764,7 @@ public class MainActivity extends Activity {
     private void startDownload() {
         if (current == null) return;
         final android.app.ProgressDialog pd = new android.app.ProgressDialog(this);
-        pd.setMessage("Downloading…");
+        pd.setMessage("Downloading and converting to MP3…");
         pd.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
         pd.setMax(100);
         pd.setCancelable(true);
